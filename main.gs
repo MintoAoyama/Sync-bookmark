@@ -4,34 +4,35 @@ function main() {
   const searched = searchBookmarks()
   console.log(`[main] searched.length = ${searched.length}`)
 
-  // ミュート対象のドメイン一覧を取得
-  const muteDomains = PROP.MUTE_DOMAINS.split(',')
+  const muteDomains = (PROP.MUTE_DOMAINS || '')
+    .split(',')
+    .map(domain => domain.trim())
+    .filter(Boolean)
 
-  // 「comment に [あとで読む] が含まれている」「ミュート対象のドメインではない」ブックマークを取得
-  const filtered = searched.filter(bookmark => {
-    const isMute = muteDomains.some(domain => bookmark.entry.url.includes(domain))
-    return bookmark.comment.includes('[あとで読む]') && !isMute
-  })
-  console.log(`[main] filtered.length = ${filtered.length}`)
-
-  // eid に 任意の文字列が来るまでをリストとして出力
-  let urls = []
-  for (let bookmark of filtered) {
-    if (bookmark.entry.eid == PROP.LAST_EID) break
-    urls.push(bookmark.entry.url)
-    console.log(JSON.stringify(bookmark))
+  // Stop at LAST_EID before filtering so a muted or untagged newest entry still acts as a cursor.
+  const recent = []
+  for (const bookmark of searched) {
+    if (PROP.LAST_EID && String(bookmark.entry.eid) === PROP.LAST_EID) break
+    recent.push(bookmark)
   }
-  console.log(`[main] urls.length = ${urls.length}`)
 
-  // Instapaperに送信
-  for (let url of urls) {
-    addInstapaper(url)
+  const targets = recent.filter(bookmark => {
+    const isMute = muteDomains.some(domain => bookmark.entry.url.includes(domain))
+    return (bookmark.comment || '').includes('[あとで読む]') && !isMute
+  })
+  console.log(`[main] targets.length = ${targets.length}`)
+
+  // Send oldest to newest and abort before updating LAST_EID on failure; Buoy's API is idempotent on retry.
+  for (const bookmark of [...targets].reverse()) {
+    console.log(JSON.stringify(bookmark))
+    if (!addBuoy(bookmark)) {
+      throw new Error(`Failed to add bookmark to Buoy: ${bookmark.entry.url}`)
+    }
     Utilities.sleep(100)
   }
 
-  // ブックマークの最新エントリの eid を ScriptProperties に保存
-  if (searched.length == 0) return
-  const lastEid = searched[0].entry.eid
+  if (searched.length === 0) return
+  const lastEid = String(searched[0].entry.eid)
   console.log(`[main] lastEid = ${lastEid}`)
   PropertiesService.getScriptProperties().setProperty('LAST_EID', lastEid)
 }
